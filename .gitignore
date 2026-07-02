@@ -1,0 +1,47 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+serviceAccountKey.json
+firebase-adminsdk*.json
+id_rsa
+id_rsa.pub
+*.crt
+*.cer
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*~
+
+# Dependencies (if added later)
+node_modules/
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# Build output
+dist/
+build/
+.cache/
+
+# Logs & local data
+*.log
+logs/
+*.sql
+*.db
+*.sqlite
+*.sqlite3
+
+# XAMPP / local server
+.htpasswd
+php.ini.local

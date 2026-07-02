@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hand-Controlled 3D Particle Art</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+
+        #video-container {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 160px;
+            height: 120px;
+            z-index: 2;
+            border: 2px solid rgba(255, 255, 255, 0.2);
+            border-radius: 8px;
+            overflow: hidden;
+            background: #111;
+            box-shadow: 0 0 10px rgba(0,0,0,0.5);
+            transition: opacity 0.3s;
+        }
+
+        .input_video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1); 
+        }
+
+        /* Start Overlay */
+        #start-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle, rgba(20,20,20,0.95) 0%, rgba(0,0,0,1) 100%);
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            text-align: center;
+        }
+
+        #start-btn {
+            padding: 15px 50px;
+            font-size: 1.2rem;
+            background: transparent;
+            border: 2px solid #00d2ff;
+            color: #00d2ff;
+            border-radius: 50px;
+            cursor: pointer;
+            margin-top: 30px;
+            transition: all 0.3s;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            font-weight: bold;
+        }
+
+        #start-btn:hover {
+            background: #00d2ff;
+            color: #000;
+            box-shadow: 0 0 30px #00d2ff;
+        }
+
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            z-index: 10;
+            font-size: 24px;
+            text-align: center;
+            pointer-events: none;
+            display: none;
+            background: rgba(0,0,0,0.7);
+            padding: 20px 40px;
+            border-radius: 10px;
+            backdrop-filter: blur(5px);
+        }
+
+        .controls-info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: rgba(255, 255, 255, 0.8);
+            z-index: 2;
+            pointer-events: none;
+        }
+        
+        .mode-indicator {
+            font-weight: bold;
+            color: #00d2ff;
+            font-size: 1.2rem;
+            text-shadow: 0 0 10px currentColor;
+        }
+    </style>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+    <div id="start-overlay">
+        <h1 style="font-size: 3rem; margin-bottom: 10px; text-shadow: 0 0 20px #00d2ff;">M&M</h1>
+        <p style="opacity: 0.7;">Cause You Own My Heart</p>
+        <p style="margin-top: 20px;">🔊 Sound Required | 📷 Camera Required</p>
+        <button id="start-btn">Enter</button>
+    </div>
+
+    <div id="loading">
+        <h2 style="margin:0; font-weight:300;">جاري تشغيل النظام...</h2>
+        <span style="font-size: 0.9em; opacity: 0.7;">Initializing High-Performance Mode</span>
+    </div>
+
+    <div class="controls-info">
+        <div id="mode-text" class="mode-indicator">Mode: Flow</div>
+        <div id="audio-status" style="font-size: 0.8rem; margin-top: 5px; opacity: 0.5;">🎵 Audio Visualizer: Ready</div>
+        <div style="font-size: 0.75rem; margin-top: 5px; opacity: 0.7;">
+            🤏 Pinch: Hug Msg | ✋✋ Two Hands: Sun & Moon
+        </div>
+    </div>
+
+    <div id="video-container">
+        <video class="input_video" playsinline webkit-playsinline></video>
+    </div>
+    
+    <div id="canvas-container"></div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+        // --- Configuration (Optimized) ---
+        const CONFIG = {
+            particleCount: 12000, // Reduced from 16000 for smoother FPS
+            camZ: 100,
+            colorFlow: new THREE.Color(0x00d2ff),
+            colorHeart: new THREE.Color(0xff0055),
+            colorText: new THREE.Color(0xffcc00),
+            colorFreeze: new THREE.Color(0xffffff),
+            colorClimax: new THREE.Color(0xffaa00),
+            colorHug: new THREE.Color(0xff69b4), 
+            colorSun: new THREE.Color(0xffaa00), 
+            colorMoon: new THREE.Color(0xaaccff), 
+            attractionSpeed: 0.15, // Slightly faster to feel more responsive
+            musicUrl: 'https://cdn.pixabay.com/audio/2022/05/27/audio_1808fbf07a.mp3'
+        };
+
+        // --- Globals ---
+        let scene, camera, renderer, composer, bloomPass;
+        let particles, positions, velocities;
+        let geometry, material;
+        
+        // Shape Arrays
+        let heartPositions = [], textPositions = [], galaxyPositions = [];
+        let hugPositions = [], sunMoonPositions = [];
+        
+        let currentMode = 'FLOW'; 
+        let time = 0;
+        let isSystemLoaded = false;
+
+        // Audio Globals
+        let audioContext, analyser, dataArray;
+        let isAudioInitialized = false;
+        let audioLevel = 0; 
+        let bgMusic;
+
+        // Tracking Globals
+        const handPos = new THREE.Vector3(0, 0, 0);
+        let isHandDetected = false;
+        
+        // DOM Elements
+        const videoElement = document.getElementsByClassName('input_video')[0];
+        const loadingElement = document.getElementById('loading');
+        const modeTextElement = document.getElementById('mode-text');
+        const startBtn = document.getElementById('start-btn');
+        const startOverlay = document.getElementById('start-overlay');
+        const audioStatus = document.getElementById('audio-status');
+
+        // --- Audio System ---
+        function initAudio() {
+            try {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                audioContext = new AudioContext();
+                analyser = audioContext.createAnalyser();
+                analyser.fftSize = 256; 
+                dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+                bgMusic = new Audio(CONFIG.musicUrl);
+                bgMusic.loop = true;
+                bgMusic.crossOrigin = "anonymous"; 
+
+                const source = audioContext.createMediaElementSource(bgMusic);
+                source.connect(analyser);
+                analyser.connect(audioContext.destination);
+                
+                isAudioInitialized = true;
+            } catch (e) {
+                bgMusic = new Audio(CONFIG.musicUrl);
+                bgMusic.loop = true;
+                bgMusic.play();
+                if(audioStatus) audioStatus.innerText = "🎵 Audio: Basic Mode";
+            }
+        }
+
+        function updateAudioData() {
+            if (!isAudioInitialized || !analyser) return;
+            analyser.getByteFrequencyData(dataArray);
+            let sum = 0;
+            // Fewer bins for performance
+            for (let i = 0; i < 30; i++) sum += dataArray[i];
+            audioLevel = sum / (30 * 255); 
+        }
+
+        // --- Scene & Particle System ---
+        function init() {
+            try {
+                scene = new THREE.Scene();
+                scene.fog = new THREE.FogExp2(0x000000, 0.002);
+
+                camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+                camera.position.z = CONFIG.camZ;
+
+                renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                // Cap pixel ratio to 1.5 max for performance on high-DPI screens
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+                document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+                const renderScene = new RenderPass(scene, camera);
+                bloomPass = new UnrealBloomPass(
+                    new THREE.Vector2(window.innerWidth, window.innerHeight),
+                    1.6, 0.4, 0.85
+                );
+                composer = new EffectComposer(renderer);
+                composer.addPass(renderScene);
+                composer.addPass(bloomPass);
+
+                createParticles();
+                
+                // Pre-generate Shapes
+                generateHeartShape();
+                generateTextShape("M&M");
+                generateGalaxyShape();
+                generateHugTextShape();
+                generateSunMoonShape();
+
+                window.addEventListener('resize', onWindowResize);
+                
+                startBtn.addEventListener('click', async () => {
+                    startBtn.innerText = "Loading...";
+                    startOverlay.style.opacity = '0';
+                    setTimeout(() => startOverlay.style.display = 'none', 800);
+                    loadingElement.style.display = 'block';
+                    
+                    initAudio();
+                    if(audioContext && audioContext.state === 'suspended') {
+                        await audioContext.resume();
+                    }
+                    bgMusic.play();
+                    
+                    initMediaPipe();
+                    animate();
+                    
+                    // Force hide loading after 8 seconds if camera is stubborn
+                    setTimeout(() => {
+                        if (!isSystemLoaded) {
+                            loadingElement.innerHTML = "<h3 style='margin:0'>يرجى التحقق من الكاميرا</h3><small>Waiting for hand...</small>";
+                            // Force start
+                            isSystemLoaded = true; 
+                            loadingElement.style.display = 'none';
+                        }
+                    }, 8000);
+                });
+
+            } catch (e) {
+                loadingElement.style.display = 'block';
+                loadingElement.innerHTML = "System Error: " + e.message;
+            }
+        }
+
+        function createParticles() {
+            geometry = new THREE.BufferGeometry();
+            positions = new Float32Array(CONFIG.particleCount * 3);
+            velocities = new Float32Array(CONFIG.particleCount * 3);
+            const colors = new Float32Array(CONFIG.particleCount * 3);
+            const sizes = new Float32Array(CONFIG.particleCount);
+
+            for (let i = 0; i < CONFIG.particleCount; i++) {
+                positions[i * 3] = (Math.random() - 0.5) * 200;
+                positions[i * 3 + 1] = (Math.random() - 0.5) * 100;
+                positions[i * 3 + 2] = (Math.random() - 0.5) * 100;
+
+                colors[i * 3] = CONFIG.colorFlow.r;
+                colors[i * 3 + 1] = CONFIG.colorFlow.g;
+                colors[i * 3 + 2] = CONFIG.colorFlow.b;
+                
+                sizes[i] = Math.random();
+            }
+
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+
+            const sprite = getSprite();
+
+            material = new THREE.PointsMaterial({
+                size: 0.8,
+                map: sprite,
+                vertexColors: true,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                transparent: true,
+                opacity: 0.8
+            });
+
+            particles = new THREE.Points(geometry, material);
+            scene.add(particles);
+        }
+
+        function getSprite() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 32;
+            canvas.height = 32;
+            const context = canvas.getContext('2d');
+            const gradient = context.createRadialGradient(16, 16, 0, 16, 16, 16);
+            gradient.addColorStop(0, 'rgba(255,255,255,1)');
+            gradient.addColorStop(0.2, 'rgba(255,255,255,0.8)');
+            gradient.addColorStop(0.5, 'rgba(255,255,255,0.1)');
+            gradient.addColorStop(1, 'rgba(0,0,0,0)');
+            context.fillStyle = gradient;
+            context.fillRect(0, 0, 32, 32);
+            const texture = new THREE.Texture(canvas);
+            texture.needsUpdate = true;
+            return texture;
+        }
+
+        // --- Shape Generators ---
+        // (Identical math, just optimized execution by pre-calc)
+        function generateHeartShape() {
+            heartPositions = new Float32Array(CONFIG.particleCount * 3);
+            for (let i = 0; i < CONFIG.particleCount; i++) {
+                let t = Math.random() * Math.PI * 2;
+                let r = 1.5;
+                let x = 16 * Math.pow(Math.sin(t), 3);
+                let y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+                let z = (Math.random() - 0.5) * 10;
+                x *= r; y *= r; z *= r;
+                heartPositions[i * 3] = x + (Math.random() - 0.5);
+                heartPositions[i * 3 + 1] = y + (Math.random() - 0.5);
+                heartPositions[i * 3 + 2] = z + (Math.random() - 0.5);
+            }
+        }
+        function generateGalaxyShape() {
+            galaxyPositions = new Float32Array(CONFIG.particleCount * 3);
+            for (let i = 0; i < CONFIG.particleCount; i++) {
+                const angle = i * 0.02; 
+                const radius = (i / CONFIG.particleCount) * 60; 
+                const armOffset = (i % 3) * (Math.PI * 2 / 3);
+                const x = Math.cos(angle + armOffset) * radius;
+                const y = Math.sin(angle + armOffset) * radius;
+                const z = (Math.random() - 0.5) * (30 - radius * 0.5); 
+                galaxyPositions[i * 3] = x;
+                galaxyPositions[i * 3 + 1] = y;
+                galaxyPositions[i * 3 + 2] = z;
+            }
+        }
+        function generateTextShape(textString) {
+            textPositions = createTextParticles(textString, 200, 100);
+        }
+        function generateHugTextShape() {
+            hugPositions = createTextParticles("hug me\nuntil i smell\nlike U", 300, 60);
+        }
+        function createTextParticles(text, canvasSize, fontSize) {
+            const positionsArray = new Float32Array(CONFIG.particleCount * 3);
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = canvasSize;
+            canvas.height = canvasSize;
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, canvasSize, canvasSize);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = `bold ${fontSize}px Arial`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const lines = text.split('\n');
+            const lineHeight = fontSize * 1.2;
+            const startY = (canvasSize - (lines.length - 1) * lineHeight) / 2;
+            lines.forEach((line, index) => {
+                ctx.fillText(line, canvasSize/2, startY + index * lineHeight);
+            });
+            const imageData = ctx.getImageData(0, 0, canvasSize, canvasSize);
+            const data = imageData.data;
+            const validPixels = [];
+            for(let y=0; y<canvasSize; y+=2) {
+                for(let x=0; x<canvasSize; x+=2) {
+                    if(data[(y * canvasSize + x) * 4] > 128) 
+                        validPixels.push({x: (x - canvasSize/2) * 0.5, y: -(y - canvasSize/2) * 0.5});
+                }
+            }
+            if(validPixels.length === 0) return positionsArray;
+            for (let i = 0; i < CONFIG.particleCount; i++) {
+                const pixel = validPixels[i % validPixels.length];
+                positionsArray[i * 3] = pixel.x + (Math.random()-0.5) * 1.5;
+                positionsArray[i * 3 + 1] = pixel.y + (Math.random()-0.5) * 1.5;
+                positionsArray[i * 3 + 2] = (Math.random()-0.5) * 2;
+            }
+            return positionsArray;
+        }
+        function generateSunMoonShape() {
+            sunMoonPositions = new Float32Array(CONFIG.particleCount * 3);
+            const half = CONFIG.particleCount / 2;
+            // SUN 
+            for (let i = 0; i < half; i++) {
+                const r = 25; 
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                sunMoonPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+                sunMoonPositions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+                sunMoonPositions[i * 3 + 2] = r * Math.cos(phi);
+            }
+            // MOON
+            for (let i = half; i < CONFIG.particleCount; i++) {
+                const r = 10; 
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                sunMoonPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+                sunMoonPositions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+                sunMoonPositions[i * 3 + 2] = r * Math.cos(phi);
+            }
+        }
+
+        // --- MediaPipe (Optimized) ---
+        function initMediaPipe() {
+            if (!window.Hands) { loadingElement.innerHTML = "Error: MediaPipe Failed"; return; }
+            const hands = new window.Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+            
+            // KEY OPTIMIZATION: modelComplexity 0 is faster (Lite)
+            hands.setOptions({ maxNumHands: 2, modelComplexity: 0, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+            hands.onResults(onHandResults);
+            
+            if (window.Camera) {
+                const cameraUtils = new window.Camera(videoElement, {
+                    onFrame: async () => { await hands.send({image: videoElement}); },
+                    width: 640, height: 480
+                });
+                cameraUtils.start().catch(e => {
+                    loadingElement.innerHTML = "Camera Error: " + e.message;
+                });
+            }
+        }
+
+        function onHandResults(results) {
+            // New: Check if system just started responding
+            if (!isSystemLoaded) {
+                isSystemLoaded = true;
+                loadingElement.style.transition = "opacity 0.5s";
+                loadingElement.style.opacity = "0";
+                setTimeout(() => { loadingElement.style.display = 'none'; }, 500);
+            }
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length === 2) {
+                currentMode = 'SUN_MOON'; isHandDetected = true;
+                if(modeTextElement) { modeTextElement.innerText = "Mode: Sun & Moon ☀️🌙"; modeTextElement.style.color = "#ffaa00"; }
+                return;
+            }
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                isHandDetected = true;
+                const landmarks = results.multiHandLandmarks[0];
+                const indexTip = landmarks[8];
+                const vFOV = camera.fov * Math.PI / 180;
+                const height = 2 * Math.tan(vFOV / 2) * CONFIG.camZ;
+                const width = height * camera.aspect;
+                handPos.set((1 - indexTip.x - 0.5) * width, -(indexTip.y - 0.5) * height, 0);
+                detectGesture(landmarks);
+            } else {
+                isHandDetected = false;
+                currentMode = 'FLOW';
+                if(modeTextElement) { modeTextElement.innerText = "Mode: Idle"; modeTextElement.style.color = "#ffffff"; }
+            }
+        }
+
+        function detectGesture(landmarks) {
+            const wrist = landmarks[0];
+            const thumbTip = landmarks[4];
+            const indexTip = landmarks[8];
+
+            const pinchDist = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y);
+            if (pinchDist < 0.05) {
+                currentMode = 'HUG';
+                modeTextElement.innerText = "Mode: Hug Msg 🫂"; modeTextElement.style.color = "#ff69b4";
+                return;
+            }
+
+            const isFingerExtended = (tipIdx, pipIdx) => Math.hypot(landmarks[tipIdx].x - wrist.x, landmarks[tipIdx].y - wrist.y) > Math.hypot(landmarks[pipIdx].x - wrist.x, landmarks[pipIdx].y - wrist.y);
+            const indexUp = isFingerExtended(8, 6), middleUp = isFingerExtended(12, 10), ringUp = isFingerExtended(16, 14), pinkyUp = isFingerExtended(20, 18);
+
+            if (!indexUp && !middleUp && !ringUp && !pinkyUp) { currentMode = 'FREEZE'; modeTextElement.innerText = "Mode: Freeze 🧊"; modeTextElement.style.color = "#ffffff"; return; }
+            if (indexUp && middleUp && !ringUp && !pinkyUp) { currentMode = 'TEXT'; modeTextElement.innerText = "Mode: M&M Text ✍️"; modeTextElement.style.color = "#ffcc00"; return; }
+            if (indexUp && middleUp && ringUp && pinkyUp) { currentMode = 'HEART'; modeTextElement.innerText = "Mode: Heart ❤️"; modeTextElement.style.color = "#ff0055"; return; }
+            
+            currentMode = 'FLOW'; modeTextElement.innerText = "Mode: Flow 🌊"; modeTextElement.style.color = "#00d2ff";
+        }
+
+        // --- Animation Loop ---
+        function animate() {
+            requestAnimationFrame(animate);
+            time += 0.01;
+            updateAudioData();
+
+            bloomPass.strength = 1.5 + (audioLevel * 1.5);
+            bloomPass.radius = 0.4 + (audioLevel * 0.2);
+
+            const posAttr = geometry.attributes.position;
+            const colAttr = geometry.attributes.color;
+
+            // Pre-calculate expensive math for modes outside the loop if possible
+            const cosT = Math.cos(time * 0.5); 
+            const sinT = Math.sin(time * 0.5);
+            const pulse = 1 + (audioLevel > 0.2 ? audioLevel * 0.3 : Math.sin(time * 3) * 0.1); 
+            const orbitSpeed = time * 0.8;
+            const moonOx = Math.cos(orbitSpeed) * 65;
+            const moonOz = Math.sin(orbitSpeed) * 65;
+            const halfCount = CONFIG.particleCount / 2;
+
+            for (let i = 0; i < CONFIG.particleCount; i++) {
+                const px = positions[i * 3];
+                const py = positions[i * 3 + 1];
+                const pz = positions[i * 3 + 2];
+
+                let vx = velocities[i * 3];
+                let vy = velocities[i * 3 + 1];
+                let vz = velocities[i * 3 + 2];
+
+                if (audioLevel > 0.3) {
+                    vx += (Math.random() - 0.5) * audioLevel * 0.5;
+                    vy += (Math.random() - 0.5) * audioLevel * 0.5;
+                    vz += (Math.random() - 0.5) * audioLevel * 0.5;
+                }
+
+                // --- OPTIMIZED MODE SWITCHING ---
+                if (currentMode === 'FLOW') {
+                    if (isHandDetected) {
+                        const dx = handPos.x - px; const dy = handPos.y - py; const dz = handPos.z - pz;
+                        const distSq = dx*dx + dy*dy + dz*dz;
+                        if (distSq > 10) {
+                            const force = 400 / (distSq + 100); 
+                            vx += dx * force * CONFIG.attractionSpeed; 
+                            vy += dy * force * CONFIG.attractionSpeed; 
+                            vz += dz * force * CONFIG.attractionSpeed;
+                        }
+                        vx += Math.sin(py * 0.05 + time) * 0.3; vy += Math.cos(px * 0.05 + time) * 0.3;
+                        vx *= 0.95; vy *= 0.95; vz *= 0.95;
+                        lerpColor(colAttr, i, audioLevel > 0.4 ? new THREE.Color(0xff00ff) : CONFIG.colorFlow, 0.1);
+                    } else {
+                        // IDLE
+                        vx += (Math.random() - 0.5) * 0.05; vy += (Math.random() - 0.5) * 0.05; vz += (Math.random() - 0.5) * 0.05;
+                        vx -= px * 0.001; vy -= py * 0.001; vz -= pz * 0.001;
+                        vx *= 0.98; vy *= 0.98; vz *= 0.98;
+                        lerpColor(colAttr, i, CONFIG.colorFlow, 0.01);
+                    }
+                } 
+                else if (currentMode === 'SUN_MOON') {
+                    let tx, ty, tz;
+                    if (i < halfCount) {
+                        tx = sunMoonPositions[i * 3]; ty = sunMoonPositions[i * 3 + 1]; tz = sunMoonPositions[i * 3 + 2];
+                        lerpColor(colAttr, i, CONFIG.colorSun, 0.1);
+                    } else {
+                        tx = moonOx + sunMoonPositions[i * 3];
+                        ty = sunMoonPositions[i * 3 + 1];
+                        tz = moonOz + sunMoonPositions[i * 3 + 2];
+                        lerpColor(colAttr, i, CONFIG.colorMoon, 0.1);
+                    }
+                    vx += (tx - px) * 0.1; vy += (ty - py) * 0.1; vz += (tz - pz) * 0.1;
+                    vx *= 0.8; vy *= 0.8; vz *= 0.8;
+                }
+                else if (currentMode === 'HUG') {
+                    const tx = handPos.x + hugPositions[i * 3];
+                    const ty = handPos.y + hugPositions[i * 3 + 1];
+                    const tz = handPos.z + hugPositions[i * 3 + 2];
+                    vx += (tx - px) * 0.1; vy += (ty - py) * 0.1; vz += (tz - pz) * 0.1;
+                    vx *= 0.7; vy *= 0.7; vz *= 0.7;
+                    lerpColor(colAttr, i, CONFIG.colorHug, 0.1);
+                } 
+                else if (currentMode === 'CLIMAX') {
+                    const gx = galaxyPositions[i * 3], gy = galaxyPositions[i * 3 + 1], gz = galaxyPositions[i * 3 + 2];
+                    const rx = gx * cosT - gy * sinT, ry = gx * sinT + gy * cosT;
+                    const expansion = 1 + (audioLevel * 0.5);
+                    vx += (rx * expansion - px) * 0.05; vy += (ry * expansion - py) * 0.05; vz += (gz - pz) * 0.05;
+                    vx += rx * 0.002; vy += ry * 0.002;
+                    vx *= 0.85; vy *= 0.85; vz *= 0.85;
+                    lerpColor(colAttr, i, CONFIG.colorClimax, 0.2);
+                }
+                else if (currentMode === 'HEART' && isHandDetected) {
+                    const tx = handPos.x + heartPositions[i * 3] * pulse;
+                    const ty = handPos.y + heartPositions[i * 3 + 1] * pulse;
+                    const tz = handPos.z + heartPositions[i * 3 + 2] * pulse;
+                    vx += (tx - px) * 0.08; vy += (ty - py) * 0.08; vz += (tz - pz) * 0.08;
+                    vx *= 0.7; vy *= 0.7; vz *= 0.7;
+                    lerpColor(colAttr, i, CONFIG.colorHeart, 0.05);
+                }
+                else if (currentMode === 'TEXT' && isHandDetected) {
+                    const tx = handPos.x + textPositions[i * 3]; const ty = handPos.y + textPositions[i * 3 + 1]; const tz = handPos.z + textPositions[i * 3 + 2];
+                    vx += (tx - px) * 0.1; vy += (ty - py) * 0.1; vz += (tz - pz) * 0.1;
+                    vx *= 0.6; vy *= 0.6; vz *= 0.6;
+                    lerpColor(colAttr, i, CONFIG.colorText, 0.08);
+                }
+                else if (currentMode === 'FREEZE' && isHandDetected) {
+                    vx *= 0.5; vy *= 0.5; vz *= 0.5;
+                    vx += (handPos.x - px) * 0.01; vy += (handPos.y - py) * 0.01;
+                    lerpColor(colAttr, i, CONFIG.colorFreeze, 0.02);
+                }
+
+                positions[i * 3] = px + vx;
+                positions[i * 3 + 1] = py + vy;
+                positions[i * 3 + 2] = pz + vz;
+                velocities[i * 3] = vx; velocities[i * 3 + 1] = vy; velocities[i * 3 + 2] = vz;
+            }
+
+            posAttr.needsUpdate = true;
+            colAttr.needsUpdate = true;
+            composer.render();
+        }
+
+        function lerpColor(attr, index, targetColor, alpha) {
+            const r = attr.array[index * 3]; const g = attr.array[index * 3 + 1]; const b = attr.array[index * 3 + 2];
+            attr.array[index * 3] = r + (targetColor.r - r) * alpha;
+            attr.array[index * 3 + 1] = g + (targetColor.g - g) * alpha;
+            attr.array[index * 3 + 2] = b + (targetColor.b - b) * alpha;
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        init();
+    </script>
+</body>
+</html>
